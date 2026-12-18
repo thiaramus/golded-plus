@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 #include <gdbgerr.h>
@@ -178,6 +179,7 @@ int Sq3Area::load_message(int __mode, gmsg* __msg)
     // Column 0: user_crc, 1: revision, 2: reserved_word
     __msg->timesread = (uint)(uint32_t)sqlite3_column_int64(stmt, 3);
     // Column 4: msgid_crc, 5: reply_crc
+    __msg->link.reset();
     __msg->link.to_set((uint32_t)sqlite3_column_int64(stmt, 6));
     __msg->link.first_set((uint32_t)sqlite3_column_int64(stmt, 7));
     __msg->link.next_set((uint32_t)sqlite3_column_int64(stmt, 8));
@@ -283,9 +285,6 @@ int Sq3Area::load_message(int __mode, gmsg* __msg)
     std::string kludges;
     std::string kludges2;
 
-    if(!isecho() && (got_oaddr || got_daddr))
-        sq3_append_net_kludges(kludges, __msg);
-
     static const char* sf_sql =
         "SELECT lo_id, hi_id, data FROM message_subfields "
         "WHERE msg_num = ? ORDER BY seq ASC;";
@@ -312,8 +311,6 @@ int Sq3Area::load_message(int __mode, gmsg* __msg)
                 got_oaddr = true;
                 __msg->oorig.set(s.c_str(), __msg->odom);
                 __msg->orig = __msg->oorig;
-                if(!isecho() && got_daddr)
-                    sq3_append_net_kludges(kludges, __msg);
             }
             break;
 
@@ -323,8 +320,6 @@ int Sq3Area::load_message(int __mode, gmsg* __msg)
                 got_daddr = true;
                 __msg->odest.set(s.c_str(), __msg->ddom);
                 __msg->dest = __msg->odest;
-                if(!isecho() && got_oaddr)
-                    sq3_append_net_kludges(kludges, __msg);
             }
             break;
 
@@ -455,30 +450,108 @@ int Sq3Area::load_message(int __mode, gmsg* __msg)
         return false;
     }
 
+    if(isnet())
+    {
+        std::string net_kludges;
+        sq3_append_net_kludges(net_kludges, __msg);
+        if(!net_kludges.empty())
+            kludges.insert(0, net_kludges);
+    }
+
+    static const char* rnext_sql =
+        "SELECT is_deleted, reply_next FROM messages WHERE msg_num = ?;";
+
+    // Hop link.next() across externally soft-deleted or missing siblings
+    if(__msg->link.next())
+    {
+        int hops = 0;
+        std::set<uint32_t> visited;
+        visited.insert(__msg->msgno);
+        uint32_t cur = __msg->link.next();
+        uint32_t resolved = 0;
+        while(cur && (hops < 4096))
+        {
+            if(!visited.insert(cur).second)
+                break;
+            hops++;
+
+            if(!prepare_stmt(data->stmt_get_replynext, rnext_sql))
+                break;
+
+            sqlite3_bind_int64(data->stmt_get_replynext, 1, (sqlite3_int64)cur);
+            int row_rc = sqlite3_step(data->stmt_get_replynext);
+            int is_del = 1;
+            uint32_t next_m = 0;
+            if(row_rc == SQLITE_ROW)
+            {
+                is_del = sqlite3_column_int(data->stmt_get_replynext, 0);
+                next_m = (uint32_t)sqlite3_column_int64(data->stmt_get_replynext, 1);
+            }
+            sqlite3_reset(data->stmt_get_replynext);
+
+            if(row_rc != SQLITE_ROW)
+                break;
+
+            if(is_del == 0)
+            {
+                resolved = cur;
+                break;
+            }
+
+            cur = next_m;
+        }
+        __msg->link.next_set(resolved);
+    }
+
     // Get reply numbers in chain
     if(wide && wide->lookreplies && __msg->link.first())
     {
-        static const char* rnext_sql =
-            "SELECT reply_next FROM messages WHERE msg_num = ? AND is_deleted = 0;";
         int r = 0;
+        int hops = 0;
+        bool have_first = false;
+        std::set<uint32_t> visited;
+        visited.insert(__msg->msgno);
         uint32_t m = __msg->link.first();
-        while(m && (r < 4096))
+        while(m && (hops < 4096))
         {
+            if(!visited.insert(m).second)
+                break;
+            hops++;
+
             if(!prepare_stmt(data->stmt_get_replynext, rnext_sql))
                 break;
 
             sqlite3_bind_int64(data->stmt_get_replynext, 1, (sqlite3_int64)m);
+            int row_rc = sqlite3_step(data->stmt_get_replynext);
+            int is_del = 1;
             uint32_t next_m = 0;
-            if(sqlite3_step(data->stmt_get_replynext) == SQLITE_ROW)
-                next_m = (uint32_t)sqlite3_column_int64(data->stmt_get_replynext, 0);
+            if(row_rc == SQLITE_ROW)
+            {
+                is_del = sqlite3_column_int(data->stmt_get_replynext, 0);
+                next_m = (uint32_t)sqlite3_column_int64(data->stmt_get_replynext, 1);
+            }
             sqlite3_reset(data->stmt_get_replynext);
 
-            if(next_m == m || next_m == __msg->msgno)
+            if(row_rc != SQLITE_ROW)
                 break;
+
+            if(is_del == 0)
+            {
+                if(!have_first)
+                {
+                    __msg->link.first_set(m);
+                    have_first = true;
+                }
+                else
+                {
+                    __msg->link.list_set(r++, m);
+                }
+            }
+
             m = next_m;
-            if(m)
-                __msg->link.list_set(r++, m);
         }
+        if(!have_first)
+            __msg->link.first_set(0);
     }
 
     if(want_txt)

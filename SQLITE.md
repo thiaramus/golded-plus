@@ -49,7 +49,7 @@ SQLite3 **>= 3.37.0** development headers and library (`sqlite3.h` and `libsqlit
   make USE_SQLITE=1
   ```
   This defines `-DGMB_SQLITE`, compiles `goldlib/gmb3/gmosq31.cpp`..`gmosq35.cpp`, and links `-lsqlite3` into `golded3`.
-- To disable SQLite3 even when `USE_SQLITE=1` (or in custom builds), uncomment `#CPPFLAGS+=-DGMB_NOSQLITE` in `MSGBase.def` or pass `CPPFLAGS+=-DGMB_NOSQLITE`.
+- To disable SQLite3 even when `USE_SQLITE=1` (or in custom builds), uncomment `#CPPFLAGS+=-DGMB_NOSQLITE` in `MSGBase.def` (avoid passing `CPPFLAGS+=...` on the `make` command line, as command-line variable assignments override the non-`override` `CPPFLAGS+=$(CFLAGS)` in `GNUmakef.def`).
 
 ---
 

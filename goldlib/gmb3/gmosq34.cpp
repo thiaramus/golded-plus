@@ -163,9 +163,14 @@ void Sq3Area::save_message(int __mode, gmsg* __msg)
 
     std::vector<Sq3SubfItem> subfields;
     std::string body;
+    std::string msgid_full;
+    std::string reply_full;
 
     if(with_txt)
     {
+        __msg->msgids[0] = NUL;
+        __msg->replys[0] = NUL;
+
         GParagraph _para;
         if(WideDispsoftcr)
             _para.softcr = SOFTCR;
@@ -242,12 +247,20 @@ void Sq3Area::save_message(int __mode, gmsg* __msg)
                 case CTRL_MSGID:
                     _loid = SQ3SUB_MSGID;
                     _offset = 8;
-                    strxcpy(__msg->msgids, _pdptr->text + _offset, sizeof(__msg->msgids));
+                    if(_pdptr->length >= _offset)
+                    {
+                        msgid_full.assign(_pdptr->text + _offset, _pdptr->length - _offset);
+                        strxcpy(__msg->msgids, msgid_full.c_str(), sizeof(__msg->msgids));
+                    }
                     break;
                 case CTRL_REPLY:
                     _loid = SQ3SUB_REPLYID;
                     _offset = 8;
-                    strxcpy(__msg->replys, _pdptr->text + _offset, sizeof(__msg->replys));
+                    if(_pdptr->length >= _offset)
+                    {
+                        reply_full.assign(_pdptr->text + _offset, _pdptr->length - _offset);
+                        strxcpy(__msg->replys, reply_full.c_str(), sizeof(__msg->replys));
+                    }
                     break;
                 case CTRL_PID:
                     _loid = SQ3SUB_PID;
@@ -316,8 +329,12 @@ void Sq3Area::save_message(int __mode, gmsg* __msg)
 
     uint32_t attr = sq3_build_attr(__msg, isnet(), isecho());
     uint32_t user_crc = sq3_crc32(__msg->to);
-    uint32_t msgid_crc = sq3_crc32(__msg->msgids);
-    uint32_t reply_crc = sq3_crc32(__msg->replys);
+    uint32_t msgid_crc = with_txt
+        ? (msgid_full.empty() ? 0xFFFFFFFFUL : sq3_crc32((const byte*)msgid_full.data(), msgid_full.size()))
+        : sq3_crc32(__msg->msgids);
+    uint32_t reply_crc = with_txt
+        ? (reply_full.empty() ? 0xFFFFFFFFUL : sq3_crc32((const byte*)reply_full.data(), reply_full.size()))
+        : sq3_crc32(__msg->replys);
 
     uint32_t prev_cached_mod = data->cached_mod_counter;
 
@@ -596,8 +613,25 @@ void Sq3Area::save_message(int __mode, gmsg* __msg)
     }
     else
     {
-        if(!exec_sql(data->db, "UPDATE area_meta SET mod_counter = mod_counter + 1 WHERE id = 1;") ||
-           !commit_txn())
+        bool ok = false;
+        if(__msg->attr.uns())
+        {
+            uint32_t clamp_hwm = (__msg->msgno > 0) ? (__msg->msgno - 1) : 0;
+            char meta_sql[256];
+            snprintf(meta_sql, sizeof(meta_sql),
+                     "UPDATE area_meta "
+                     "SET mod_counter = mod_counter + 1, "
+                     "    highwater_mark = MIN(highwater_mark, %lu) "
+                     "WHERE id = 1;",
+                     (unsigned long)clamp_hwm);
+            ok = exec_sql(data->db, meta_sql);
+        }
+        else
+        {
+            ok = exec_sql(data->db, "UPDATE area_meta SET mod_counter = mod_counter + 1 WHERE id = 1;");
+        }
+
+        if(!ok || !commit_txn())
         {
             rollback_txn();
             GFTRK(0);
@@ -650,9 +684,94 @@ void Sq3Area::del_msg(gmsg* __msg)
         return;
     }
 
+    bool row_exists = false;
+    bool was_active = false;
+    uint32_t reply_next = 0;
+    {
+        sqlite3_stmt* sel_stmt = NULL;
+        if(sqlite3_prepare_v2(data->db,
+                              "SELECT is_deleted, reply_to, reply_1st, reply_next "
+                              "FROM messages WHERE msg_num = ?;",
+                              -1, &sel_stmt, NULL) != SQLITE_OK)
+        {
+            rollback_txn();
+            GFTRK(0);
+            return;
+        }
+        sqlite3_bind_int64(sel_stmt, 1, (sqlite3_int64)__msg->msgno);
+        int sel_rc = sqlite3_step(sel_stmt);
+        if(sel_rc == SQLITE_ROW)
+        {
+            row_exists = true;
+            was_active = (sqlite3_column_int(sel_stmt, 0) == 0);
+            reply_next = (uint32_t)sqlite3_column_int64(sel_stmt, 3);
+        }
+        sqlite3_finalize(sel_stmt);
+        if((sel_rc != SQLITE_ROW) && (sel_rc != SQLITE_DONE))
+        {
+            rollback_txn();
+            GFTRK(0);
+            return;
+        }
+    }
+
+    bool hard_del = (wide && wide->harddelete);
+    if(row_exists && (hard_del || was_active))
+    {
+        uint32_t splice_next = (reply_next == __msg->msgno) ? 0 : reply_next;
+        static const char* splice_sqls[2] = {
+            "UPDATE messages SET reply_1st = ? WHERE reply_1st = ? AND msg_num != ?;",
+            "UPDATE messages SET reply_next = ? WHERE reply_next = ? AND msg_num != ?;"
+        };
+        for(int s = 0; s < 2; s++)
+        {
+            sqlite3_stmt* sp_stmt = NULL;
+            if(sqlite3_prepare_v2(data->db, splice_sqls[s], -1, &sp_stmt, NULL) != SQLITE_OK)
+            {
+                rollback_txn();
+                GFTRK(0);
+                return;
+            }
+            sqlite3_bind_int64(sp_stmt, 1, (sqlite3_int64)splice_next);
+            sqlite3_bind_int64(sp_stmt, 2, (sqlite3_int64)__msg->msgno);
+            sqlite3_bind_int64(sp_stmt, 3, (sqlite3_int64)__msg->msgno);
+            int sp_rc = sqlite3_step(sp_stmt);
+            sqlite3_finalize(sp_stmt);
+            if(sp_rc != SQLITE_DONE)
+            {
+                rollback_txn();
+                GFTRK(0);
+                return;
+            }
+        }
+    }
+
+    if(row_exists && hard_del)
+    {
+        sqlite3_stmt* rt_stmt = NULL;
+        if(sqlite3_prepare_v2(data->db,
+                              "UPDATE messages SET reply_to = 0 WHERE reply_to = ? AND msg_num != ?;",
+                              -1, &rt_stmt, NULL) != SQLITE_OK)
+        {
+            rollback_txn();
+            GFTRK(0);
+            return;
+        }
+        sqlite3_bind_int64(rt_stmt, 1, (sqlite3_int64)__msg->msgno);
+        sqlite3_bind_int64(rt_stmt, 2, (sqlite3_int64)__msg->msgno);
+        int rt_rc = sqlite3_step(rt_stmt);
+        sqlite3_finalize(rt_stmt);
+        if(rt_rc != SQLITE_DONE)
+        {
+            rollback_txn();
+            GFTRK(0);
+            return;
+        }
+    }
+
     int changed = 0;
 
-    if(wide && wide->harddelete)
+    if(hard_del)
     {
         static const char* hard_sql = "DELETE FROM messages WHERE msg_num = ?;";
         if(!prepare_stmt(data->stmt_hard_del, hard_sql))
@@ -716,11 +835,15 @@ void Sq3Area::del_msg(gmsg* __msg)
 
     if(changed > 0)
     {
-        if(!exec_sql(data->db,
-                     "UPDATE area_meta "
-                     "SET active_msgs = MAX(0, active_msgs - 1), "
-                     "    mod_counter = mod_counter + 1 "
-                     "WHERE id = 1;"))
+        const char* meta_upd = was_active
+            ? "UPDATE area_meta "
+              "SET active_msgs = MAX(0, active_msgs - 1), "
+              "    mod_counter = mod_counter + 1 "
+              "WHERE id = 1;"
+            : "UPDATE area_meta "
+              "SET mod_counter = mod_counter + 1 "
+              "WHERE id = 1;";
+        if(!exec_sql(data->db, meta_upd))
         {
             rollback_txn();
             GFTRK(0);

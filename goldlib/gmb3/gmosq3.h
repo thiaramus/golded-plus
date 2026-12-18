@@ -136,9 +136,12 @@ struct Sq3Data
 {
     sqlite3* db;
     int islocked;
+    int is_readonly;
+    int lastrec_loaded;
     int timesposted;
     uint32_t cached_mod_counter;
     Sq3Last lastrec;
+    Sq3Last orig_lastrec;
     Sq3Meta meta;
 
     sqlite3_stmt* stmt_get_meta;
@@ -268,6 +271,7 @@ void Sq3Exit();
 
 Sq3Wide* sq3_ensure_wide();
 char* sq3_strlwr(char* str);
+uint32_t sq3_crc32(const byte* data, size_t len);
 uint32_t sq3_crc32(const char* str);
 uint32_t sq3_now_ts();
 

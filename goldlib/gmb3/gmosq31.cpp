@@ -136,15 +136,31 @@ char* sq3_strlwr(char* str)
 
 //  ------------------------------------------------------------------
 
+uint32_t sq3_crc32(const byte* data, size_t len)
+{
+    if(!data || (len == 0))
+        return 0xFFFFFFFFUL;
+
+    dword crc = CRC32_MASK_CCITT;
+    for(size_t i = 0; i < len; i++)
+    {
+        byte ch = data[i];
+        if((ch >= (byte)'A') && (ch <= (byte)'Z'))
+            ch = (byte)(ch - (byte)'A' + (byte)'a');
+        crc = updCrc32(ch, crc);
+    }
+    return (uint32_t)crc;
+}
+
+
+//  ------------------------------------------------------------------
+
 uint32_t sq3_crc32(const char* str)
 {
     if(!str || !*str)
         return 0xFFFFFFFFUL;
 
-    char buf[1024];
-    strxcpy(buf, str, sizeof(buf));
-    sq3_strlwr(buf);
-    return (uint32_t)strCrc32(buf, NO, CRC32_MASK_CCITT);
+    return sq3_crc32((const byte*)str, strlen(str));
 }
 
 
@@ -247,15 +263,6 @@ bool Sq3Area::build_db_path(char* out, size_t outsz) const
     const char* rp = real_path();
     if(!rp || !*rp)
         return false;
-
-    size_t len = strlen(rp);
-    if((len >= 4) && strieql(rp + len - 4, ".sq3"))
-    {
-        if(len >= outsz)
-            return false;
-        memcpy(out, rp, len + 1);
-        return true;
-    }
 
     int n = snprintf(out, outsz, "%s.sq3", rp);
     return (n > 0) && ((size_t)n < outsz);
@@ -458,12 +465,16 @@ bool Sq3Area::raw_open(bool create_if_missing)
         return false;
     }
 
+    data->is_readonly = 0;
+
     int flags = SQLITE_OPEN_READWRITE | (create_if_missing ? SQLITE_OPEN_CREATE : 0);
     int open_rc = sqlite3_open_v2(dbpath, &data->db, flags, NULL);
-    if((open_rc != SQLITE_OK) && !create_if_missing)
+    if((open_rc != SQLITE_OK) && exists)
     {
         raw_close();
         open_rc = sqlite3_open_v2(dbpath, &data->db, SQLITE_OPEN_READONLY, NULL);
+        if(open_rc == SQLITE_OK)
+            data->is_readonly = 1;
     }
     if(open_rc != SQLITE_OK)
     {
@@ -476,6 +487,9 @@ bool Sq3Area::raw_open(bool create_if_missing)
         GFTRK(0);
         return false;
     }
+
+    if(sqlite3_db_readonly(data->db, "main") > 0)
+        data->is_readonly = 1;
 
     bool need_init = !exists;
 
@@ -503,7 +517,7 @@ bool Sq3Area::raw_open(bool create_if_missing)
 
         if((page_count == 0) && !has_meta && (app_id == 0) && (user_ver == 0))
         {
-            if(!create_if_missing)
+            if(!create_if_missing || data->is_readonly)
             {
                 raw_close();
                 GFTRK(0);
@@ -511,7 +525,13 @@ bool Sq3Area::raw_open(bool create_if_missing)
             }
             need_init = true;
         }
-        else if(!has_meta || (app_id != SQ3_APP_ID) || (user_ver != SQ3_USER_VERSION))
+        else if(!data->is_readonly && !has_meta &&
+                (app_id == SQ3_APP_ID) && (user_ver == SQ3_USER_VERSION))
+        {
+            // Recover from partial initialization (header written before area_meta committed)
+            need_init = true;
+        }
+        else if((page_count == 0) || !has_meta || (app_id != SQ3_APP_ID) || (user_ver != SQ3_USER_VERSION))
         {
             if(WideLog)
             {
@@ -532,7 +552,7 @@ bool Sq3Area::raw_open(bool create_if_missing)
                  "PRAGMA user_version = 1;");
     }
 
-    if(!sqlite3_db_readonly(data->db, "main"))
+    if(!data->is_readonly)
     {
         if(!exec_sql(data->db, sq3_conn_pragmas))
         {
@@ -635,6 +655,7 @@ void Sq3Area::raw_close()
             sqlite3_close(data->db);
             data->db = NULL;
         }
+        data->is_readonly = 0;
     }
 
     GFTRK(0);
@@ -688,6 +709,7 @@ bool Sq3Area::load_lastread()
     data->lastrec.userid   = wide->userid;
     data->lastrec.lastread = 0;
     data->lastrec.highread = 0;
+    data->lastrec_loaded   = 0;
 
     if(!prepare_stmt(data->stmt_get_lread, sql))
         return false;
@@ -700,7 +722,10 @@ bool Sq3Area::load_lastread()
         data->lastrec.userid   = (uint32_t)sqlite3_column_int64(data->stmt_get_lread, 0);
         data->lastrec.lastread = (uint32_t)sqlite3_column_int64(data->stmt_get_lread, 1);
         data->lastrec.highread = (uint32_t)sqlite3_column_int64(data->stmt_get_lread, 2);
+        data->lastrec_loaded   = 1;
     }
+
+    data->orig_lastrec = data->lastrec;
 
     sqlite3_reset(data->stmt_get_lread);
     return (rc == SQLITE_ROW) || (rc == SQLITE_DONE);
@@ -792,8 +817,35 @@ void Sq3Area::save_lastread()
 {
     GFTRK("Sq3Area::save_lastread");
 
-    if(!data || !data->db)
+    if(!data || !data->db || data->is_readonly)
     {
+        GFTRK(0);
+        return;
+    }
+
+    uint32_t new_usercrc  = wide->usercrc;
+    uint32_t new_userid   = wide->userid;
+    uint32_t new_lastread = Msgn ? Msgn->CvtReln(lastread) : 0;
+    uint32_t new_highread = data->lastrec.highread;
+    if(new_lastread > new_highread)
+        new_highread = new_lastread;
+
+    bool unchanged = false;
+    if(data->lastrec_loaded)
+    {
+        unchanged = (new_usercrc  == data->orig_lastrec.usercrc) &&
+                    (new_userid   == data->orig_lastrec.userid) &&
+                    (new_lastread == data->orig_lastrec.lastread) &&
+                    (new_highread == data->orig_lastrec.highread);
+    }
+    else
+    {
+        unchanged = (new_lastread == 0) && (new_highread == 0);
+    }
+
+    if(unchanged)
+    {
+        data->timesposted = 0;
         GFTRK(0);
         return;
     }
@@ -806,11 +858,10 @@ void Sq3Area::save_lastread()
         "  last_read_msg = excluded.last_read_msg, "
         "  high_read_msg = excluded.high_read_msg;";
 
-    data->lastrec.usercrc  = wide->usercrc;
-    data->lastrec.userid   = wide->userid;
-    data->lastrec.lastread = Msgn ? Msgn->CvtReln(lastread) : 0;
-    if(data->lastrec.lastread > data->lastrec.highread)
-        data->lastrec.highread = data->lastrec.lastread;
+    data->lastrec.usercrc  = new_usercrc;
+    data->lastrec.userid   = new_userid;
+    data->lastrec.lastread = new_lastread;
+    data->lastrec.highread = new_highread;
 
     if(!begin_txn())
     {
@@ -833,16 +884,16 @@ void Sq3Area::save_lastread()
     int rc = sqlite3_step(data->stmt_put_lread);
     sqlite3_reset(data->stmt_put_lread);
 
-    if((rc != SQLITE_DONE) ||
-       !exec_sql(data->db, "UPDATE area_meta SET mod_counter = mod_counter + 1 WHERE id = 1;") ||
-       !commit_txn())
+    if((rc != SQLITE_DONE) || !commit_txn())
     {
         rollback_txn();
         GFTRK(0);
         return;
     }
 
-    data->timesposted = 0;
+    data->orig_lastrec   = data->lastrec;
+    data->lastrec_loaded = 1;
+    data->timesposted    = 0;
 
     GFTRK(0);
 }

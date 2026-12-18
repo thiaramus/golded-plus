@@ -198,28 +198,29 @@ Line* Sq3Area::make_dump_msg(Line*& lin, gmsg* __msg, char* lng_head)
     static const char* sf_sql =
         "SELECT seq, lo_id, hi_id, data FROM message_subfields "
         "WHERE msg_num = ? ORDER BY seq ASC;";
-    if(prepare_stmt(data->stmt_get_subf, sf_sql))
+    sqlite3_stmt* sf_stmt = NULL;
+    if(sqlite3_prepare_v2(data->db, sf_sql, -1, &sf_stmt, NULL) == SQLITE_OK)
     {
-        sqlite3_bind_int64(data->stmt_get_subf, 1, (sqlite3_int64)__msg->msgno);
-        while(sqlite3_step(data->stmt_get_subf) == SQLITE_ROW)
+        sqlite3_bind_int64(sf_stmt, 1, (sqlite3_int64)__msg->msgno);
+        while(sqlite3_step(sf_stmt) == SQLITE_ROW)
         {
-            uint32_t seq   = (uint32_t)sqlite3_column_int64(data->stmt_get_subf, 0);
-            uint32_t lo_id = (uint32_t)sqlite3_column_int64(data->stmt_get_subf, 1);
-            uint32_t hi_id = (uint32_t)sqlite3_column_int64(data->stmt_get_subf, 2);
-            int dlen       = sqlite3_column_bytes(data->stmt_get_subf, 3);
-            const char* dp = (const char*)sqlite3_column_blob(data->stmt_get_subf, 3);
+            uint32_t seq   = (uint32_t)sqlite3_column_int64(sf_stmt, 0);
+            uint32_t lo_id = (uint32_t)sqlite3_column_int64(sf_stmt, 1);
+            uint32_t hi_id = (uint32_t)sqlite3_column_int64(sf_stmt, 2);
+            int dlen       = sqlite3_column_bytes(sf_stmt, 3);
+            const char* dp = (const char*)sqlite3_column_blob(sf_stmt, 3);
             int show_len   = (dlen > 60) ? 60 : (dlen > 0 ? dlen : 0);
             AddLineF(line, "#%03u %05u:%05u [%3d]: \"%-*.*s\"",
                      (unsigned)seq, (unsigned)lo_id, (unsigned)hi_id, dlen,
                      show_len, show_len, dp ? dp : "");
         }
-        sqlite3_reset(data->stmt_get_subf);
+        sqlite3_finalize(sf_stmt);
     }
 
     if(lng_head)
     {
         line = AddLine(line, "");
-        AddLine(line, lng_head);
+        line = AddLine(line, lng_head);
     }
 
     GFTRK(0);
