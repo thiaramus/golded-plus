@@ -39,4 +39,10 @@ ifeq ($(USE_NCURSES),1)
 STDLIBS+= $(LIBCURSES)
 endif
 
+ifeq ($(USE_SQLITE),1)
+ifeq (,$(findstring GMB_NOSQLITE, $(CPPFLAGS)))
+STDLIBS+=-lsqlite3
+endif
+endif
+
 include $(TOP)/GNUmakef.prg

@@ -105,6 +105,10 @@ void Cleanup(void)
         if(find(AL.basetypes, "SMB"))
             SMBExit();
 #endif
+#if defined(GMB_SQLITE) && !defined(GMB_NOSQLITE)
+        if(find(AL.basetypes, "SQLITE"))
+            Sq3Exit();
+#endif
 
         SearchExit();
 

@@ -40,5 +40,17 @@ set(gmb3_SOURCES
   gmoxbbs4.cpp
   gmoxbbs5.cpp
 )
+if(HAVE_SQLITE)
+  list(APPEND gmb3_SOURCES
+    gmosq31.cpp
+    gmosq32.cpp
+    gmosq33.cpp
+    gmosq34.cpp
+    gmosq35.cpp
+  )
+endif()
 include_directories(../gall ../gcfg ../gcui ../smblib ../glibc)
 ADD_LIBRARY(gmb3 STATIC ${gmb3_SOURCES})
+if(HAVE_SQLITE AND SQLITE3_LIBRARIES)
+  target_link_libraries(gmb3 ${SQLITE3_LIBRARIES})
+endif()

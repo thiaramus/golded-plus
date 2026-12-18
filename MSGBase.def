@@ -20,6 +20,8 @@
 #CPPFLAGS+=-DGMB_NOJAM
 # Uncomment to disable Squish messagebase format:
 #CPPFLAGS+=-DGMB_NOSQSH
+# Uncomment to disable SQLite3 (.sq3) messagebase format (when USE_SQLITE=1):
+#CPPFLAGS+=-DGMB_NOSQLITE
 
 ifeq ($(BUILD),minimal)
 CPPFLAGS+=-DGMB_NOEZY -DGMB_NOGOLD -DGMB_NOHUDS -DGMB_NOPCB -DGMB_NOSMB -DGMB_NOWCAT -DGMB_NOXBBS

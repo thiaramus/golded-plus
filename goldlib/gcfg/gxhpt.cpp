@@ -312,6 +312,7 @@ void gareafile::ReadHPTFile(char* path, char* file, char* origin, int group)
                                     gettok(&key, &val);
                                     if (strieql(key, "Squish")) aa.basetype = "SQUISH";
                                     else if (strieql(key, "Jam")) aa.basetype = "JAM";
+                                    else if (strieql(key, "Sqlite") || strieql(key, "Sq3")) aa.basetype = "SQLITE";
                                     else if (strieql(key, "MSG")) aa.basetype = fidomsgtype;
                                     else
                                     {

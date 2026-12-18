@@ -189,6 +189,13 @@ CPPFLAGS+=$(CFLAGS)
 # NOTE: lnx is active for any *NIX system and only ncurses mode is portable
 USE_NCURSES?=1
 BUGGY_NCURSES?=0
+# Run `make USE_SQLITE=1` to enable SQLite3 (.sq3) messagebase support
+# (requires SQLite3 >= 3.37.0 headers and libsqlite3)
+USE_SQLITE?=0
+
+ifeq ($(USE_SQLITE),1)
+    CPPFLAGS+=-DGMB_SQLITE
+endif
 
 ifeq ($(PLATFORM),lnx)
     ifeq ($(USE_NCURSES),1)

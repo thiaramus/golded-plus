@@ -74,6 +74,14 @@ void JamExit();
 
 //  ------------------------------------------------------------------
 
+#if defined(GMB_SQLITE) && !defined(GMB_NOSQLITE)
+void Sq3Init(int harddelete);
+void Sq3Exit();
+#endif
+
+
+//  ------------------------------------------------------------------
+
 void PcbInit(const char* path, int userno);
 void PcbExit();
 void PcbAdjustArea(uint rec, const char* msgfile);

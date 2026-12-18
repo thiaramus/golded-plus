@@ -1267,6 +1267,13 @@ void Initialize(int argc, char* argv[])
         SMBInit();
     }
 #endif
+#if defined(GMB_SQLITE) && !defined(GMB_NOSQLITE)
+    if(find(AL.basetypes, "SQLITE"))
+    {
+        update_statuslinef("%s SQLite", "", LNG->Checking);
+        Sq3Init(CFG->switches.get(jamharddelete));
+    }
+#endif
     update_statuslinef("...", "");
 
     // Delete the D'Bridge "mail waiting" semaphore files

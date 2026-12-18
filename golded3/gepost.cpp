@@ -1131,7 +1131,7 @@ void MakeMsg(int mode, GMsg* omsg, bool ignore_replyto)
                 {
                     if (CFG->replylink != REPLYLINK_NONE)
                     {
-                        if ((CFG->replylink == REPLYLINK_DIRECT) or (AA->basetype() == "JAM"))
+                        if ((CFG->replylink == REPLYLINK_DIRECT) or (AA->basetype() == "JAM") or (AA->basetype() == "SQLITE"))
                             reply_msgno = omsg->msgno;
                         else if (CFG->replylink == REPLYLINK_CHAIN)
                             GetLastLink(omsg, reply_msgno);
@@ -1324,7 +1324,7 @@ void MakeMsg(int mode, GMsg* omsg, bool ignore_replyto)
                                 ok2save = true;
                             }
                         }
-                        else if (AA->basetype() == "JAM")
+                        else if ((AA->basetype() == "JAM") or (AA->basetype() == "SQLITE"))
                         {
                             if(reply->link.first())
                             {

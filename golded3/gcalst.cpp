@@ -56,6 +56,9 @@
 #ifndef GMB_NOSMB
     #include <gmosmb.h>
 #endif
+#if defined(GMB_SQLITE) && !defined(GMB_NOSQLITE)
+    #include <gmosq3.h>
+#endif
 
 //  ------------------------------------------------------------------
 //  Arealist constructor
@@ -143,6 +146,9 @@ Area* AreaList::NewArea(const char *basetype)
 #endif
 #ifndef GMB_NOSMB
     else if(streql(basetype, "SMB")) ap = new SMBArea;
+#endif
+#if defined(GMB_SQLITE) && !defined(GMB_NOSQLITE)
+    else if(streql(basetype, "SQLITE")) ap = new Sq3Area;
 #endif
     return new Area(ap);
 }

@@ -20,6 +20,13 @@ endif
 endif
 
 include $(TOP)/GNUmakef.inc
+ifneq ($(USE_SQLITE),1)
+SOURCES:=$(filter-out gmosq31.cpp gmosq32.cpp gmosq33.cpp gmosq34.cpp gmosq35.cpp,$(SOURCES))
+else
+ifneq (,$(findstring GMB_NOSQLITE, $(CPPFLAGS)))
+SOURCES:=$(filter-out gmosq31.cpp gmosq32.cpp gmosq33.cpp gmosq34.cpp gmosq35.cpp,$(SOURCES))
+endif
+endif
 ifeq ($(PLATFORM),emx)
 ifeq ($(AR),emxomfar)
 AR += -p32

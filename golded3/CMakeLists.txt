@@ -71,6 +71,9 @@ endif()
 if (CURSES_NCURSES_LIBRARY)
   target_link_libraries(golded ${CURSES_NCURSES_LIBRARY})
 endif()
+if (HAVE_SQLITE AND SQLITE3_LIBRARIES)
+  target_link_libraries(golded ${SQLITE3_LIBRARIES})
+endif()
 
 INSTALL(TARGETS golded
   RUNTIME DESTINATION bin

@@ -291,6 +291,28 @@ void AreaList::AddNewArea(AreaCfg* aa)
         strschg_environ(aa->path, sizeof(aa->path));
     }
 #endif
+#if defined(GMB_SQLITE) && !defined(GMB_NOSQLITE)
+    else if (aa->basetype == "SQLITE")
+    {
+        if(*aa->path == NUL)
+            return;
+        MapPath(aa->path);
+        StripBackslash(aa->path);
+        strschg_environ(aa->path, sizeof(aa->path));
+    }
+#else
+    else if (aa->basetype == "SQLITE")
+    {
+        static bool warned_nosqlite = false;
+        if (not warned_nosqlite)
+        {
+            warned_nosqlite = true;
+            STD_PRINTNL("* Warning: SQLITE (.sq3) areas skipped - GoldED+ was built without SQLite3 support.");
+            LOG.printf("! SQLITE (.sq3) areas skipped - GoldED+ was built without SQLite3 support.");
+        }
+        return;
+    }
+#endif
     else if (aa->basetype == "SEPARATOR")
     {
     }
@@ -770,6 +792,8 @@ void AreaList::GetAreaDef(char* val)
     const word CRC_WILDCAT  = 0x7F3A;
     const word CRC_XBBS     = 0xADC3;
     const word CRC_SMB      = 0x27D4;
+    const word CRC_SQLITE   = 0x4210;
+    const word CRC_SQ3      = 0x3BA5;
 
     char* key;
     AreaCfg aa;
@@ -822,6 +846,11 @@ void AreaList::GetAreaDef(char* val)
         break;
     case CRC_SMB:
         aa.basetype = "SMB";
+        aa.setpath(key);
+        break;
+    case CRC_SQLITE:
+    case CRC_SQ3:
+        aa.basetype = "SQLITE";
         aa.setpath(key);
         break;
     case CRC_EZYCOM:
